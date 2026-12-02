@@ -71,7 +71,7 @@ exports.updateCourse = asyncHandler(async (req, res) => {
   const updates = { title, description, category, thumbnailUrl, published };
 
   const course = await Course.findByIdAndUpdate(req.resource._id, updates, {
-    new: true, // return the updated document, not the old one
+    returnDocument: 'after', // return the updated document, not the old one
     runValidators: true, // apply the schema rules to the update as well
   }).populate('authorId', 'name');
 

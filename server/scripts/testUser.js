@@ -1,7 +1,7 @@
 // Usage (from the server/ folder):
 //   node scripts/testUser.js             -> runs the checks and leaves the test user in Atlas
 //   node scripts/testUser.js --cleanup   -> runs the checks, then deletes the test user
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 
 const mongoose = require('mongoose');
 const connectDB = require('../src/config/db');
@@ -13,10 +13,16 @@ const NEW_PASSWORD = 'NewPassw0rd!456';
 const cleanup = process.argv.includes('--cleanup');
 
 let failures = 0;
-const section = (title) => console.log(`\n=== ${title} ===`);
+const { inspect } = require('node:util');
+const { describeError } = require('../src/utils/safeLog');
+
+// Output goes through stdout directly: the backend writes nothing to the console except errors
+const print = (value = '') => process.stdout.write(`${typeof value === 'string' ? value : inspect(value, { depth: null })}\n`);
+
+const section = (title) => print(`\n=== ${title} ===`);
 const check = (label, passed) => {
   if (!passed) failures += 1;
-  console.log(`${passed ? 'PASS' : 'FAIL'}  ${label}`);
+  print(`${passed ? 'PASS' : 'FAIL'}  ${label}`);
 };
 
 async function run() {
@@ -26,12 +32,12 @@ async function run() {
 
   // 1. Create the user with a plain-text password
   await User.create({ name: 'Test User', email: TEST_EMAIL, password: PLAIN_PASSWORD });
-  console.log(`Created user. Plain-text password used: "${PLAIN_PASSWORD}"`);
+  print('Created user. The plain-text test password was supplied but is not printed.');
 
   // 2. Raw document exactly as stored in MongoDB (native driver, bypasses Mongoose)
   section('1. Raw stored document');
   const raw = await User.collection.findOne({ email: TEST_EMAIL });
-  console.log(raw);
+  print({ ...raw, password: `${String(raw.password).slice(0, 7)}... (${String(raw.password).length} characters, masked here)` });
   check('stored password is not the plain-text password', raw.password !== PLAIN_PASSWORD);
   check('stored password looks like a bcrypt hash (starts with $2, 60 chars)',
     /^\$2[aby]\$/.test(raw.password) && raw.password.length === 60);
@@ -41,7 +47,7 @@ async function run() {
   // 3. Default queries must hide the hash
   section('2. Default query hides the password');
   const hidden = await User.findOne({ email: TEST_EMAIL });
-  console.log(hidden.toJSON());
+  print(hidden.toJSON());
   check('password is undefined on a normal query', hidden.password === undefined);
 
   // 4. comparePassword
@@ -89,18 +95,18 @@ async function run() {
 
   if (cleanup) {
     await User.deleteOne({ email: TEST_EMAIL });
-    console.log(`\nTest user deleted (--cleanup).`);
+    print(`\nTest user deleted (--cleanup).`);
   } else {
-    console.log(`\nTest user left in Atlas: ${TEST_EMAIL} (open Browse Collections -> educore -> users).`);
-    console.log(`Its current password is "${NEW_PASSWORD}". Run with --cleanup to delete it.`);
+    print(`\nTest user left in Atlas: ${TEST_EMAIL} (open Browse Collections -> educore -> users).`);
+    print('Run with --cleanup to delete it.');
   }
 
-  console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) FAILED.`);
+  print(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) FAILED.`);
 }
 
 run()
   .catch((err) => {
-    console.error('Script error:', err);
+    process.stderr.write(`Script error: ${describeError(err)}\n`);
     failures += 1;
   })
   .finally(async () => {

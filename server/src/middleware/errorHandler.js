@@ -1,4 +1,5 @@
 const { ApiError } = require('../utils/ApiError');
+const { redactSecrets, describeError } = require('../utils/safeLog');
 
 // Friendly messages for the duplicate-key errors this app can produce, keyed by the indexed fields.
 // Anything else falls back to a generic "already exists" message.
@@ -75,18 +76,28 @@ function normalizeError(err) {
 exports.notFound = (req, res, next) => next(ApiError.notFound('Route not found'));
 
 // Global error handler. Mounted LAST (the 4-argument signature is what marks it as an error handler).
-// eslint-disable-next-line no-unused-vars
+// One line of context for the log. An ApiError is an anticipated condition (for example "payments not
+// configured"): its code, its public message and its private `detail`. Anything else is a bug or an outage:
+// the first lines of its stack.
+function describeForLog(err) {
+  if (err instanceof ApiError) {
+    return `${err.code || 'ApiError'}: ${err.message}${err.detail ? ` | ${err.detail}` : ''}`;
+  }
+  return describeError(err);
+}
+
 exports.errorHandler = (err, req, res, next) => {
   if (res.headersSent) return next(err); // too late to send JSON: let Express close the connection
 
   const { status, message, errors, code, meta } = normalizeError(err);
 
-  // Server-side problems (5xx) are logged. Client mistakes (4xx) are not worth logging.
-  // An ApiError is an anticipated condition (for example "payments not configured"): one short line.
-  // Anything else is unexpected, so it is logged with its full stack.
+  // Server-side problems (5xx) are logged here, and ONLY here. Client mistakes (4xx) are not worth logging.
   if (status >= 500) {
-    const what = err instanceof ApiError ? `${err.code || 'ApiError'}: ${err.message}` : err;
-    console.error(`[error] ${req.method} ${req.originalUrl}`, what);
+    // What is logged: method, the path WITHOUT its query string (a query can hold session ids or tokens),
+    // and a short description of the error. What is NEVER logged: the request body, headers (so no
+    // Authorization token), cookies or environment variables. Secrets are masked in whatever is left.
+    const path = String(req.originalUrl || req.url || '').split('?')[0];
+    console.error(redactSecrets(`[error] ${req.method} ${path} ${describeForLog(err)}`));
   }
 
   const body = { ...(meta || {}), success: false, message };

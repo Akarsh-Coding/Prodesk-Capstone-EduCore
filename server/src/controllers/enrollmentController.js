@@ -50,7 +50,7 @@ exports.addProgress = asyncHandler(async (req, res) => {
   const enrollment = await Enrollment.findByIdAndUpdate(
     req.resource._id,
     { $addToSet: { completedLessons: lessonId } },
-    { new: true }
+    { returnDocument: 'after' }
   ).populate(COURSE_POPULATE);
 
   if (!enrollment) throw ApiError.notFound('Enrollment not found'); // removed between the check and the update

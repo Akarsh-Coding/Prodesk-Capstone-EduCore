@@ -15,13 +15,17 @@ const showAll = args.includes('--all');
 const testIndex = args.indexOf('--test');
 const testModel = testIndex !== -1 ? (args[testIndex + 1] || '').replace(/^models\//, '') : null;
 
+// Output goes through stdout directly: the backend writes nothing to the console except errors
+const print = (text = '') => process.stdout.write(`${text}\n`);
+
 const redact = (text) => {
   let out = String(text);
   if (key.length >= 8) out = out.split(key).join('[key]');
   return out.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[key]');
 };
 const stop = (message) => {
-  throw new Error(redact(message));
+  process.stderr.write(`\n${redact(message)}\n\n`);
+  process.exit(1);
 };
 
 // Turns a failed HTTP response into advice you can act on
@@ -70,11 +74,11 @@ const rank = (name) => (/flash/.test(name) && !/lite/.test(name) ? 0 : /flash-li
 
 async function main() {
   if (!key) stop('GEMINI_API_KEY is not set. Put it in server/.env (and run this from the server/ folder).');
-  console.log('Using GEMINI_API_KEY from the server environment. The key is never printed.');
+  print('GEMINI_API_KEY found in the environment. It is sent to Google only, and never printed.');
 
   if (testModel !== null) {
     if (!testModel) stop('Give a model name after --test, for example: node scripts/listGeminiModels.js --test gemini-2.5-flash');
-    console.log(`\nSending one tiny request to "${testModel}"...`);
+    print(`\nSending one tiny request to "${testModel}"...`);
     const res = await request(`/models/${encodeURIComponent(testModel)}:generateContent`, {
       method: 'POST',
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with the single word OK.' }] }], generationConfig: { maxOutputTokens: 256 } }),
@@ -82,8 +86,8 @@ async function main() {
     if (!res.ok) stop(`FAILED. ${explain(res.status, res.body)}`);
     const parts = (((res.body.candidates || [])[0] || {}).content || {}).parts || [];
     const reply = parts.map((p) => p.text || '').join('').trim();
-    console.log(`\nWORKS. "${testModel}" answered: ${reply || '(an empty reply, but the request was accepted)'}`);
-    console.log(`\nUse it: set GEMINI_MODEL=${testModel} in server/.env, then restart the server.\n`);
+    print(`\nWORKS. "${testModel}" answered: ${reply || '(an empty reply, but the request was accepted)'}`);
+    print(`\nUse it: set GEMINI_MODEL=${testModel} in server/.env, then restart the server.\n`);
     return;
   }
 
@@ -92,24 +96,21 @@ async function main() {
   const canGenerate = withName.filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'));
   const shown = (showAll ? withName : canGenerate).sort((a, b) => rank(a.short) - rank(b.short) || a.short.localeCompare(b.short));
 
-  console.log(`\nGoogle returned ${all.length} models for this key; ${canGenerate.length} can generate text (generateContent).\n`);
+  print(`\nGoogle returned ${all.length} models for this key; ${canGenerate.length} can generate text (generateContent).\n`);
   const pad = Math.max(...shown.map((m) => m.short.length), 10);
   for (const m of shown) {
     const note = !canGenerate.includes(m) ? '  (cannot generate text)' : SPECIAL.test(m.short) ? '  (special purpose: not for a text quiz)' : '';
     const limits = m.inputTokenLimit ? `in ${m.inputTokenLimit} / out ${m.outputTokenLimit || '?'} tokens` : '';
-    console.log(`  ${m.short.padEnd(pad)}  ${(m.displayName || '').padEnd(28)} ${limits}${note}`);
+    print(`  ${m.short.padEnd(pad)}  ${(m.displayName || '').padEnd(28)} ${limits}${note}`);
   }
 
   const suggested = canGenerate.filter((m) => /^gemini-/.test(m.short) && !SPECIAL.test(m.short)).sort((a, b) => rank(a.short) - rank(b.short) || a.short.localeCompare(b.short));
   if (suggested.length) {
-    console.log(`\nGood candidates for the quiz (fast and inexpensive "flash" tier first): ${suggested.slice(0, 3).map((m) => m.short).join(', ')}`);
-    console.log(`\nNext:\n  1. node scripts/listGeminiModels.js --test ${suggested[0].short}     (proves the model answers with YOUR key and quota)\n  2. put GEMINI_MODEL=${suggested[0].short} in server/.env and restart the server\n`);
+    print(`\nGood candidates for the quiz (fast and inexpensive "flash" tier first): ${suggested.slice(0, 3).map((m) => m.short).join(', ')}`);
+    print(`\nNext:\n  1. node scripts/listGeminiModels.js --test ${suggested[0].short}     (proves the model answers with YOUR key and quota)\n  2. put GEMINI_MODEL=${suggested[0].short} in server/.env and restart the server\n`);
   } else {
-    console.log('\nNo general text model was returned for this key. Check the key in Google AI Studio.\n');
+    print('\nNo general text model was returned for this key. Check the key in Google AI Studio.\n');
   }
 }
 
-main().catch((err) => {
-  console.error(`\n${redact(`Unexpected error: ${err.message}`)}\n`);
-  process.exitCode = 1;
-});
+main().catch((err) => stop(`Unexpected error: ${err.message}`));

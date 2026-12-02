@@ -1,12 +1,11 @@
 const Stripe = require('stripe');
 const { ApiError } = require('../utils/ApiError');
 
-// A configuration problem (missing or unsafe key). The real reason goes to the server log;
-// the client only gets a generic 503, so nothing about our setup leaks.
-const configError = (message) => {
-  console.error('[payments] configuration problem:', message);
-  return new ApiError(503, 'Payments are not available right now', { code: 'PAYMENTS_NOT_CONFIGURED' });
-};
+// A configuration problem (missing or unsafe key). The real reason travels on the error as a private
+// `detail` (the global error handler logs it); the client only gets a generic 503, so nothing about
+// our setup leaks.
+const configError = (detail) =>
+  new ApiError(503, 'Payments are not available right now', { code: 'PAYMENTS_NOT_CONFIGURED', detail });
 
 let client = null;
 let clientKey = null;

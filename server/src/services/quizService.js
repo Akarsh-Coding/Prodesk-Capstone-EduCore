@@ -33,35 +33,28 @@ const FAILURES = {
   upstream: { status: 502, code: 'AI_UPSTREAM_ERROR', message: 'The AI service could not generate a quiz right now. Please try again.' },
   timeout: { status: 504, code: 'AI_TIMEOUT', message: 'The AI service took too long to respond. Please try again.' },
 };
-const fail = ({ status, code, message }) => new ApiError(status, message, { code });
+// `detail` is private: the global error handler logs it, the client never sees it
+const fail = ({ status, code, message }, detail) => new ApiError(status, message, { code, detail });
 
 // ------------------------------------------------------------------------------ configuration
 
 function readConfig() {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  const model = (process.env.GEMINI_MODEL || '').trim().replace(/^models\//, '');
-  if (!apiKey || !model) {
-    console.error('[ai] configuration problem: GEMINI_API_KEY and GEMINI_MODEL must both be set');
-    throw fail(FAILURES.notConfigured);
-  }
+  const model = (process.env.GEMINI_MODEL || '').trim();
+  if (!apiKey || !model) throw fail(FAILURES.notConfigured, 'GEMINI_API_KEY and GEMINI_MODEL must both be set');
   const requested = Number(process.env.GEMINI_TIMEOUT_MS);
   const timeoutMs = Number.isFinite(requested) && requested > 0 ? Math.min(Math.max(requested, 250), 120000) : DEFAULT_TIMEOUT_MS;
   return { apiKey, model, timeoutMs };
 }
 
-// ------------------------------------------------------------------------------------ logging
+// ------------------------------------------------------------------------------- failure details
 
-// Make sure the key can never end up in a log line (Google keys start with "AIza")
-function redact(text, apiKey) {
-  let out = String(text);
-  if (apiKey && apiKey.length >= 8) out = out.split(apiKey).join('[redacted]');
-  return out.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted]');
-}
-
-function logProviderError(err, apiKey) {
+// A short, private description of an SDK failure for the server log. It travels on the ApiError as
+// `detail`; the global error handler masks any secret in it and writes it. It is NEVER sent to the client.
+function providerDetail(err) {
   const kind = (err && err.constructor && err.constructor.name) || typeof err;
   const status = err instanceof GoogleGenerativeAIFetchError ? ` status=${err.status}` : '';
-  console.error(`[ai] provider error (${kind}${status}):`, redact(String((err && err.message) || err).slice(0, 500), apiKey));
+  return `provider error (${kind}${status}): ${String((err && err.message) || err).slice(0, 500)}`;
 }
 
 // ----------------------------------------------------------------------------- the prompt
@@ -103,10 +96,9 @@ function candidatesFrom(text) {
   return [...new Set(found)].filter(Boolean);
 }
 
-function badOutput(reason, text) {
-  const snippet = String(text == null ? '' : text).replace(/\s+/g, ' ').slice(0, 200);
-  console.error(`[ai] unusable model output: ${reason} | ${snippet}`);
-  return fail(FAILURES.badOutput);
+// Only the REASON is kept for the log, never the model's text (it is derived from the course content)
+function badOutput(reason) {
+  return fail(FAILURES.badOutput, `unusable model output: ${reason}`);
 }
 
 // Raw model text in, sanitized quiz out (or a 502). Unknown keys the model added are stripped.
@@ -122,7 +114,7 @@ function parseQuizText(text) {
       // not valid JSON in this form, try the next one
     }
   }
-  if (!parsedOk) throw badOutput('not valid JSON', text);
+  if (!parsedOk) throw badOutput('not valid JSON');
 
   const result = generatedQuizSchema.safeParse(value);
   if (!result.success) {
@@ -130,29 +122,29 @@ function parseQuizText(text) {
       .slice(0, 3)
       .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
       .join('; ');
-    throw badOutput(`does not match the quiz schema (${why})`, text);
+    throw badOutput(`does not match the quiz schema (${why})`);
   }
   return result.data;
 }
 
 // -------------------------------------------------------------------------- failure mapping
 
-function mapProviderError(err, { apiKey, timedOut }) {
-  logProviderError(err, apiKey);
+function mapProviderError(err, { timedOut }) {
+  const detail = providerDetail(err);
 
   // Our own deadline fired, or the SDK/fetch reports an abort or timeout
   if (timedOut || err instanceof GoogleGenerativeAIAbortError || (err && (err.name === 'AbortError' || err.name === 'TimeoutError'))) {
-    return fail(FAILURES.timeout);
+    return fail(FAILURES.timeout, detail);
   }
   // The request went through but the model refused or was blocked (safety filters)
-  if (err instanceof GoogleGenerativeAIResponseError) return fail(FAILURES.blocked);
+  if (err instanceof GoogleGenerativeAIResponseError) return fail(FAILURES.blocked, detail);
 
   if (err instanceof GoogleGenerativeAIFetchError) {
-    if (err.status === 408 || err.status === 504) return fail(FAILURES.timeout);
-    if (err.status === 429) return fail(FAILURES.busy);
+    if (err.status === 408 || err.status === 504) return fail(FAILURES.timeout, detail);
+    if (err.status === 429) return fail(FAILURES.busy, detail);
   }
   // Bad key, bad model name, outage, network failure, anything else from the SDK
-  return fail(FAILURES.upstream);
+  return fail(FAILURES.upstream, detail);
 }
 
 // ------------------------------------------------------------------------------ the SDK call
@@ -175,7 +167,7 @@ async function callGemini({ apiKey, model, prompt, timeoutMs }) {
     const result = await generativeModel.generateContent(prompt, { signal: controller.signal });
     return result.response.text(); // throws GoogleGenerativeAIResponseError if the answer was blocked
   } catch (err) {
-    throw mapProviderError(err, { apiKey, timedOut: controller.signal.aborted });
+    throw mapProviderError(err, { timedOut: controller.signal.aborted });
   } finally {
     clearTimeout(timer);
   }
@@ -188,4 +180,4 @@ async function generateQuiz(course) {
   return parseQuizText(text);
 }
 
-module.exports = { generateQuiz, parseQuizText, SYSTEM_PROMPT, buildPrompt };
+module.exports = { generateQuiz, parseQuizText, SYSTEM_PROMPT };

@@ -1,10 +1,8 @@
 import { api } from '@/lib/api';
 
-// Every request that puts an id in the URL or body goes through here:
-//   1. the id is logged, so an `undefined` shows up in the browser console right away
-//   2. if the id is missing, the request is NOT sent (it fails with a readable message instead)
+// Every request that puts an id in the URL or body goes through here. If the id is missing, the request
+// is NOT sent: it fails with a readable message instead of calling the API with ".../undefined".
 function requireId(label, id) {
-  console.log(`[api] ${label} id:`, id);
   if (!id || id === 'undefined' || id === 'null') {
     throw new Error(`Missing ${label} ID, so the request was not sent.`);
   }

@@ -69,7 +69,6 @@ export default function InstructorPage() {
 
   // UPDATE: PUT, then replace that one item in state
   const handleUpdate = async (values) => {
-    console.log('editing course:', editing); // catches an undefined course / id
     const data = await coursesApi.update(editing?._id, values);
     setCourses((prev) => prev.map((c) => (c._id === data.course._id ? data.course : c)));
     setEditing(null);

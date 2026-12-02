@@ -84,7 +84,7 @@ exports.verifyPayment = asyncHandler(async (req, res) => {
   }
 
   // Safe to repeat: refreshing the success page just sets the same value again
-  const user = await User.findByIdAndUpdate(req.user._id, { plan: 'pro' }, { new: true, runValidators: true });
+  const user = await User.findByIdAndUpdate(req.user._id, { plan: 'pro' }, { returnDocument: 'after', runValidators: true });
   if (!user) throw ApiError.notFound('User not found');
 
   return res.json({ user: toUserResponse(user) });
